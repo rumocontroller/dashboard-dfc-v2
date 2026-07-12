@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dashboard DFC — Rumo Controller · Grupo Clima Total 2026 (Dark · GitHub · Google Planilhas)</title>
+<title>Dashboard DFC — Rumo Controller · Grupo Clima Total 2026 (Dark · GitHub · DASH_DATA)</title>
 <script>/*!
  * Chart.js v4.4.7
  * https://www.chartjs.org
@@ -527,87 +527,53 @@ function renderDashboard(d) {
 
 
 // ══════════════════════════════════════════════════
-// CONEXÃO COM O GOOGLE PLANILHAS  (edite apenas a linha abaixo)
+// CONEXÃO COM O GOOGLE PLANILHAS
+// Edite só a linha SHEET_ID. O dashboard lê UMA aba: DASH_DATA.
 // ══════════════════════════════════════════════════
-const SHEET_ID = '1gK-6EhotbSldJVHRG2nTGPKKEE3p7Hg9X-raM5xGiy4';
+const SHEET_ID   = '1gK-6EhotbSldJVHRG2nTGPKKEE3p7Hg9X-raM5xGiy4';
+const DASH_SHEET = 'DASH_DATA';
+const DASH_RANGE = 'A1:P40';
 
-const SHEET_TABS   = { forecast:'FORECAST', orc:'DFC Orçado 2026', real:'DFC REALIZADO', base:'BASE REALIZADO' };
-const SHEET_RANGES = { forecast:'A1:P45', orc:'A1:P135', real:'A1:P135', base:null }; // base: aba inteira
+function _norm(s){ return (s==null?'':String(s)).trim().toLowerCase(); }
+function _num(v){ if(typeof v==='number') return v; if(v==null||v==='') return 0; const n=parseFloat(String(v).replace(/\s/g,'').replace(',','.')); return isNaN(n)?0:n; }
 
-// ===== Extração robusta por RÓTULO a partir de arrays (aoa) das abas =====
-// A=0, B=1, C=2, D=3 ... O=14
-function _norm(s){ return (s==null?'':String(s)).trim().toLowerCase().replace(/\s+/g,' '); }
-function _num(v){ if(typeof v==='number') return v; if(v==null||v==='') return 0; const n=parseFloat(String(v).replace(/\./g,'').replace(',','.')); return isNaN(n)?0:n; }
-// acha 1ª linha cujo texto na coluna `col` contém TODOS os pedaços em subs
-function rowByAll(aoa, col, subs){
-  for(const r of aoa){ const c=_norm(r[col]); if(subs.every(x=>c.includes(x))) return r; }
-  return null;
-}
-// lê `count` números a partir da coluna `start`
-function slice(row, start, count){ const o=[]; for(let i=0;i<count;i++) o.push(_num(row?row[start+i]:0)); return o; }
+// Lê a aba DASH_DATA (arrays por rótulo na coluna A)
+function extractFromDashData(aoa){
+  const byLabel={};
+  for(const r of aoa){ const k=_norm(r[0]); if(k && !(k in byLabel)) byLabel[k]=r; }
+  const series=label=>{ const r=byLabel[label]||[]; const o=[]; for(let i=1;i<=12;i++) o.push(_num(r[i])); return o; };
+  const scalar=label=>{ const r=byLabel[label]||[]; return _num(r[1]); };
 
-function extractFromSheets(S){
-  const f=S.forecast, orc=S.orc, real=S.real, base=S.base;
-
-  // FORECAST: rótulos na col B(1); meses D..O = 3..14
-  const saldoOrc  = slice(rowByAll(f,1,['saldo final','orçado']), 3, 12);
-  const fluxoReal = slice(rowByAll(f,1,['fluxo mensal','realizado']), 3, 12);
-  const fc1 = slice(rowByAll(f,1,['saldo final','plano']),   3, 12);   // PLANO
-  const fc2 = slice(rowByAll(f,1,['saldo final','neutro']),  3, 12);   // NEUTRO
-  const fc3 = slice(rowByAll(f,1,['saldo final','tenden']),  3, 12);   // TENDÊNCIA
-
+  const saldoOrc=series('saldo_orc'), fluxoReal=series('fluxo_real');
+  const fc1=series('fc1'), fc2=series('fc2'), fc3=series('fc3');
+  const entOrc=series('ent_orc'), saiOrc=series('sai_orc');
+  const saldoIni=scalar('saldo_ini'), entReal=scalar('ent_real'), saiReal=scalar('sai_real');
   let nReal=0; for(let i=0;i<12;i++){ if(fluxoReal[i]!==0) nReal=i+1; else break; }
-  const saldoReal = fc1.slice(0, nReal);
+  const saldoReal=fc1.slice(0,nReal);
 
-  // DFC Orçado: rótulos col B(1); meses C..N = 2..13; saldo inicial col C(2)
-  const entOrc = slice(rowByAll(orc,1,['total entradas operacionais']), 2, 12).map(Math.abs);
-  const saiOrc = slice(rowByAll(orc,1,['total saídas operacionais']),   2, 12).map(Math.abs);
-  const rowIni = rowByAll(orc,1,['saldo inicial']); const saldoIni = _num(rowIni?rowIni[2]:0);
-
-  // DFC Realizado: TOTAL ANO col O = 14
-  const rEnt=rowByAll(real,1,['total entradas operacionais']); const entReal=_num(rEnt?rEnt[14]:0);
-  const rSai=rowByAll(real,1,['total saídas operacionais']);   const saiReal=Math.abs(_num(rSai?rSai[14]:0));
-
-  // BASE REALIZADO: acha linha de cabeçalho e mapeia colunas por nome
-  let hdr=-1;
-  for(let i=0;i<base.length;i++){ const rowTxt=base[i].map(_norm); if(rowTxt.includes('cód. conta')&&rowTxt.includes('conta')&&rowTxt.includes('valor')){ hdr=i; break; } }
-  const H = base[hdr].map(_norm);
-  const idx = name => H.indexOf(name);
-  const cCod=idx('cód. conta'), cNome=idx('conta'), cEmp=idx('empresa'), cAtiv=idx('atividade dfc'), cVal=idx('valor');
-  const acc={};
-  for(let i=hdr+1;i<base.length;i++){
-    const row=base[i]; if(!row) continue;
-    const cod=row[cCod], nome=row[cNome], emp=row[cEmp], ativ=_norm(row[cAtiv]), val=_num(row[cVal]);
-    if(cod && val!==0){
-      const k=String(cod)+'|'+String(nome);
-      if(!acc[k]) acc[k]={nome:String(nome),valor:0,emps:{},ativ:ativ};
-      acc[k].valor+=val; acc[k].emps[emp]=(acc[k].emps[emp]||0)+val;
-    }
+  const receitas=[], despesas=[];
+  for(const r of aoa){
+    const k=_norm(r[0]);
+    if(/^receita_\d+$/.test(k) && r[1]) receitas.push({nome:String(r[1]), valor:_num(r[2])});
+    if(/^despesa_\d+$/.test(k) && r[1]) despesas.push({nome:String(r[1]), valor:_num(r[2]), empTag:r[3]?String(r[3]):'Admin'});
   }
-  const all=Object.values(acc);
-  const receitas=all.filter(a=>a.valor>0 && a.ativ==='operacional').sort((a,b)=>b.valor-a.valor).slice(0,5).map(a=>({nome:a.nome,valor:a.valor}));
-  const despesas=all.filter(a=>a.valor<0).sort((a,b)=>a.valor-b.valor).slice(0,10).map(a=>{
-    const main=Object.entries(a.emps).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1]))[0][0];
-    const empTag=/serv/i.test(main)?'Serviços':(/com/i.test(main)?'Comércio':'Admin');
-    return {nome:a.nome,valor:a.valor,empTag};
-  });
-
-  return { saldoOrc,fluxoReal,fc1,fc2,fc3,nReal,saldoReal,entOrc,saiOrc,saldoIni,entReal,saiReal,receitas,despesas };
+  if(!saldoOrc.some(v=>v!==0)) throw new Error('aba DASH_DATA vazia ou sem os rótulos esperados');
+  return {saldoOrc,fluxoReal,fc1,fc2,fc3,nReal,saldoReal,entOrc,saiOrc,saldoIni,entReal,saiReal,receitas,despesas};
 }
 
-// busca uma aba via gviz usando JSONP (contorna o CORS do Google)
-function gvizFetch(tab){
+// gviz via JSONP (contorna o CORS do Google)
+function gvizFetch(sheet, range){
   return new Promise((resolve, reject) => {
-    const cb = '__gv' + Math.random().toString(36).slice(2);
-    let s = document.createElement('script'), done = false;
-    const clean = () => { try { delete window[cb]; } catch(e){} if (s && s.parentNode) s.parentNode.removeChild(s); };
-    window[cb] = resp => { done = true; resolve(resp); clean(); };
-    s.onerror = () => { if(!done){ reject(new Error('rede: '+tab)); clean(); } };
-    let url = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/gviz/tq?tqx=out:json;responseHandler:' + cb
-            + '&headers=0&sheet=' + encodeURIComponent(SHEET_TABS[tab]);
-    if (SHEET_RANGES[tab]) url += '&range=' + encodeURIComponent(SHEET_RANGES[tab]);
-    s.src = url; document.head.appendChild(s);
-    setTimeout(() => { if(!done){ reject(new Error('tempo esgotado: '+tab)); clean(); } }, 15000);
+    const cb='__gv'+Math.random().toString(36).slice(2);
+    let s=document.createElement('script'), done=false;
+    const clean=()=>{ try{delete window[cb];}catch(e){} if(s&&s.parentNode) s.parentNode.removeChild(s); };
+    window[cb]=resp=>{ done=true; resolve(resp); clean(); };
+    s.onerror=()=>{ if(!done){ reject(new Error('falha de rede')); clean(); } };
+    let url='https://docs.google.com/spreadsheets/d/'+SHEET_ID+'/gviz/tq?tqx=out:json;responseHandler:'+cb
+          +'&headers=0&sheet='+encodeURIComponent(sheet);
+    if(range) url+='&range='+encodeURIComponent(range);
+    s.src=url; document.head.appendChild(s);
+    setTimeout(()=>{ if(!done){ reject(new Error('tempo esgotado')); clean(); } }, 15000);
   });
 }
 function gvizToAoa(resp){
@@ -615,34 +581,32 @@ function gvizToAoa(resp){
   return resp.table.rows.map(r => (r.c||[]).map(cell => cell ? cell.v : null));
 }
 async function loadFromGoogle(){
-  const [f,o,rl,b] = await Promise.all([gvizFetch('forecast'), gvizFetch('orc'), gvizFetch('real'), gvizFetch('base')]);
-  const S = { forecast:gvizToAoa(f), orc:gvizToAoa(o), real:gvizToAoa(rl), base:gvizToAoa(b) };
-  return extractFromSheets(S);
+  const resp = await gvizFetch(DASH_SHEET, DASH_RANGE);
+  return extractFromDashData(gvizToAoa(resp));
 }
 function setStatus(kind, msg){
-  const dot = document.getElementById('live-dot'), m = document.getElementById('live-msg');
+  const dot=document.getElementById('live-dot'), m=document.getElementById('live-msg');
   const col = kind==='ok' ? 'var(--pos)' : kind==='err' ? 'var(--neg)' : 'var(--mustard)';
-  if(dot) dot.style.background = col;
-  if(m)   m.textContent = msg;
+  if(dot) dot.style.background=col;
+  if(m)   m.textContent=msg;
 }
 async function boot(){
   const configurado = SHEET_ID && !/COLE_AQUI/.test(SHEET_ID);
   if(!configurado){
     renderDashboard(EMBEDDED);
-    setStatus('warn', 'Dados de exemplo — cole o ID da sua planilha na linha SHEET_ID do código.');
+    setStatus('warn', 'Dados de exemplo — cole o ID da sua planilha na linha SHEET_ID.');
     return;
   }
-  setStatus('warn', 'Carregando do Google Planilhas…');
+  setStatus('warn', 'Carregando da aba DASH_DATA…');
   try{
     const data = await loadFromGoogle();
     renderDashboard(data);
-    setStatus('ok', 'Conectado · atualizado ' + new Date().toLocaleString('pt-BR'));
+    setStatus('ok', 'Conectado à DASH_DATA · atualizado ' + new Date().toLocaleString('pt-BR'));
   }catch(e){
     renderDashboard(EMBEDDED);
-    setStatus('err', 'Não consegui ler a planilha (' + e.message + '). Exibindo dados de exemplo. Confira: compartilhamento "qualquer pessoa com o link: leitor", ID correto e nomes das abas.');
+    setStatus('err', 'Não consegui ler a DASH_DATA (' + e.message + '). Exibindo exemplo. Confira: aba chamada DASH_DATA, compartilhamento "qualquer pessoa com o link: leitor" e ID correto.');
   }
 }
-
 document.getElementById('live-reload').addEventListener('click', boot);
 boot();
 </script>
